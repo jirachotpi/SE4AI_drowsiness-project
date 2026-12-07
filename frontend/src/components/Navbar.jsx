@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useLanguage } from "../i18n/LanguageContext";
+import { isDemoSessionActive } from "../lib/demoStore";
 
 function Navbar({ user, onLogout, engineHealth, onStartDemo }) {
   const { lang, toggleLang, t } = useLanguage();
@@ -12,8 +13,11 @@ function Navbar({ user, onLogout, engineHealth, onStartDemo }) {
     return null;
   }
 
-  const isChecking = engineHealth === "checking";
-  const statusText = isChecking
+  const inDemo = Boolean(user?.isDemo || isDemoSessionActive());
+  const isChecking = engineHealth === "checking" && !inDemo;
+  const statusText = inDemo
+    ? t.status.demoActive
+    : isChecking
     ? t.status.checking
     : engineHealth === "cloud"
     ? t.status.cloudOnline

@@ -18,7 +18,7 @@ import History from "./pages/History";
 import Dashboard from "./pages/Dashboard";
 import AdminAnalytics from "./pages/AdminAnalytics";
 
-function DemoModeBanner({ user, onSwitchDemoRole }) {
+function DemoModeBanner({ user, onSwitchDemoRole, onExitDemo }) {
   const { t } = useLanguage();
   const navigate = useNavigate();
 
@@ -31,29 +31,40 @@ function DemoModeBanner({ user, onSwitchDemoRole }) {
     navigate(nextRole === "admin" ? "/dashboard" : "/camera");
   };
 
+  const handleExitToRealLogin = () => {
+    onExitDemo();
+    navigate("/login");
+  };
+
   return (
     <div className="bg-slate-900 text-slate-200 border-b border-slate-800 px-4 py-2 text-xs z-50">
       <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2.5">
-          <span className="px-2 py-0.5 rounded-full bg-blue-600 text-white font-bold tracking-wider text-[10px]">
+          <span className="px-2 py-0.5 rounded-full bg-amber-500 text-slate-950 font-extrabold tracking-wider text-[10px]">
             {t.demoBanner.badge}
           </span>
           <span className="text-slate-300 font-medium">
             {isAdmin ? t.demoBanner.adminText : t.demoBanner.driverText}
           </span>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5">
           <button
             onClick={handleSwitch}
             className="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-blue-300 font-semibold border border-slate-700 transition-colors cursor-pointer"
           >
             {isAdmin ? t.demoBanner.switchToDriver : t.demoBanner.switchToAdmin}
           </button>
+          <button
+            onClick={handleExitToRealLogin}
+            className="px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-500 text-white font-bold transition-colors cursor-pointer"
+          >
+            {t.demoBanner.exitToLogin}
+          </button>
           <a
             href="https://github.com/jirachotpi"
             target="_blank"
             rel="noreferrer"
-            className="text-slate-300 hover:text-white font-semibold underline-offset-2 hover:underline"
+            className="hidden sm:inline text-slate-300 hover:text-white font-semibold underline-offset-2 hover:underline ml-1"
           >
             {t.demoBanner.allProjects}
           </a>
@@ -166,12 +177,18 @@ function App() {
     };
   }, []);
 
+  const handleExitDemo = useCallback(() => {
+    setUser(null);
+    localStorage.removeItem("token");
+    localStorage.removeItem("user");
+    clearDemoSession();
+  }, []);
   const handleLogout = () => {
     setUser(null);
     localStorage.removeItem("token");
     localStorage.removeItem("user");
     clearDemoSession();
-    window.location.href = "/";
+    window.location.href = "/login";
   };
 
   if (isVerifying) {
@@ -188,7 +205,11 @@ function App() {
   return (
     <Router>
       <div className="flex flex-col min-h-screen bg-slate-50 font-sans text-slate-900">
-        <DemoModeBanner user={user} onSwitchDemoRole={handleStartDemo} />
+        <DemoModeBanner
+          user={user}
+          onSwitchDemoRole={handleStartDemo}
+          onExitDemo={handleExitDemo}
+        />
 
         <Navbar
           user={user}
@@ -207,7 +228,7 @@ function App() {
             <Route
               path="/login"
               element={
-                user ? (
+                user && !user.isDemo ? (
                   <Navigate to={user.role === "admin" ? "/dashboard" : "/camera"} />
                 ) : (
                   <Login onLoginSuccess={setUser} onStartDemo={handleStartDemo} />
@@ -218,7 +239,7 @@ function App() {
             <Route
               path="/register"
               element={
-                user ? (
+                user && !user.isDemo ? (
                   <Navigate to={user.role === "admin" ? "/dashboard" : "/camera"} />
                 ) : (
                   <Register />

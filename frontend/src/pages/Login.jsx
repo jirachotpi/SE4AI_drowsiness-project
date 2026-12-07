@@ -89,37 +89,6 @@ function Login({ onLoginSuccess, onStartDemo }) {
             <p className="text-slate-500 text-sm font-medium">{t.login.subheading}</p>
           </div>
 
-          {/* 1-Click Recruiter Demo Card */}
-          <div className="mb-6 p-4 rounded-2xl bg-blue-50/80 border border-blue-200">
-            <p className="text-xs font-bold text-blue-800 uppercase tracking-wide mb-2.5">
-              {t.login.quickDemoLabel}
-            </p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => handleDemoClick("user")}
-                className="py-2.5 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition-colors shadow-sm cursor-pointer"
-              >
-                {t.login.demoDriverBtn}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleDemoClick("admin")}
-                className="py-2.5 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition-colors shadow-sm cursor-pointer"
-              >
-                {t.login.demoAdminBtn}
-              </button>
-            </div>
-          </div>
-
-          <div className="relative flex py-1 items-center mb-5">
-            <div className="flex-grow border-t border-slate-200"></div>
-            <span className="flex-shrink mx-3 text-xs font-semibold text-slate-400 uppercase">
-              {t.login.orAccount}
-            </span>
-            <div className="flex-grow border-t border-slate-200"></div>
-          </div>
-
           {errorMsg && (
             <div className="mb-5 p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
               {errorMsg}
@@ -164,12 +133,35 @@ function Login({ onLoginSuccess, onStartDemo }) {
             </button>
           </form>
 
-          <p className="text-slate-500 mt-6 text-center text-sm font-medium">
+          <p className="text-slate-500 mt-5 text-center text-sm font-medium">
             {t.login.noAccount}{" "}
             <Link to="/register" className="text-blue-600 font-bold hover:underline">
               {t.login.registerLink}
             </Link>
           </p>
+
+          {/* Optional 1-Click Recruiter Demo Card Below Form */}
+          <div className="mt-6 pt-5 border-t border-slate-200">
+            <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wide text-center mb-2.5">
+              {t.login.quickDemoLabel}
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => handleDemoClick("user")}
+                className="py-2 px-3 rounded-xl bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 text-xs font-bold transition-colors cursor-pointer"
+              >
+                ▶ {t.login.demoDriverBtn}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDemoClick("admin")}
+                className="py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-xs font-bold transition-colors cursor-pointer"
+              >
+                ⚡ {t.login.demoAdminBtn}
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     </div>

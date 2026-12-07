@@ -43,41 +43,38 @@ function Welcome({ user, onStartDemo }) {
           </p>
         </div>
 
-        {/* Primary Interactive Demo CTAs */}
+        {/* Primary Normal Account CTAs */}
         <div className="flex flex-col sm:flex-row items-center justify-center gap-3.5 w-full max-w-xl mb-5">
-          <button
-            onClick={() => handleLaunchDemo("user")}
-            className="w-full sm:w-auto px-7 py-3.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl font-bold text-base transition-all shadow-lg shadow-blue-600/30 flex items-center justify-center gap-2 cursor-pointer"
+          <Link
+            to={user && !user.isDemo ? (user.role === "admin" ? "/dashboard" : "/camera") : "/login"}
+            className="w-full sm:w-auto px-8 py-3.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl font-bold text-base transition-all shadow-lg shadow-blue-600/30 flex items-center justify-center gap-2"
           >
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" className="w-5 h-5">
-              <path fillRule="evenodd" d="M4.5 5.653c0-1.427 1.529-2.33 2.779-1.643l11.54 6.347c1.295.712 1.295 2.573 0 3.286L7.28 19.99c-1.25.687-2.779-.217-2.779-1.643V5.653Z" clipRule="evenodd" />
-            </svg>
-            {t.welcome.tryDriverDemo}
-          </button>
+            {t.welcome.signInBtn}
+          </Link>
 
-          <button
-            onClick={() => handleLaunchDemo("admin")}
-            className="w-full sm:w-auto px-7 py-3.5 bg-slate-900/85 hover:bg-slate-800 text-white border border-slate-500/70 rounded-xl font-bold text-base transition-all shadow-lg flex items-center justify-center gap-2 cursor-pointer"
+          <Link
+            to="/register"
+            className="w-full sm:w-auto px-8 py-3.5 bg-slate-900/85 hover:bg-slate-800 text-white border border-slate-500/70 rounded-xl font-bold text-base transition-all shadow-lg flex items-center justify-center gap-2"
           >
-            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-5 h-5 text-blue-400">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M3 13.125C3 12.504 3.504 12 4.125 12h2.25c.621 0 1.125.504 1.125 1.125v6.75C7.5 20.496 6.996 21 6.375 21h-2.25A1.125 1.125 0 0 1 3 19.875v-6.75ZM9.75 8.625c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125v11.25c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 0 1-1.125-1.125V8.625ZM16.5 4.125c0-.621.504-1.125 1.125-1.125h2.25C20.496 3 21 3.504 21 4.125v15.75c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 0 1-1.125-1.125V4.125Z" />
-            </svg>
-            {t.welcome.tryAdminDemo}
-          </button>
+            {t.welcome.registerBtn}
+          </Link>
         </div>
 
-        {/* Secondary Account Links */}
-        {!user && (
-          <div className="flex items-center gap-4 text-sm text-slate-300 mb-14">
-            <Link to="/login" className="hover:text-white font-semibold underline-offset-4 hover:underline">
-              {t.welcome.signInBtn}
-            </Link>
-            <span className="text-slate-500">•</span>
-            <Link to="/register" className="hover:text-white font-semibold underline-offset-4 hover:underline">
-              {t.welcome.registerBtn}
-            </Link>
-          </div>
-        )}
+        {/* Secondary Instant Demo Preview Links */}
+        <div className="flex flex-wrap items-center justify-center gap-3 text-xs sm:text-sm text-slate-300 mb-14">
+          <button
+            onClick={() => handleLaunchDemo("user")}
+            className="px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/20 text-blue-200 font-semibold transition-colors cursor-pointer"
+          >
+            ▶ {t.welcome.tryDriverDemo}
+          </button>
+          <button
+            onClick={() => handleLaunchDemo("admin")}
+            className="px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/20 text-slate-200 font-semibold transition-colors cursor-pointer"
+          >
+            ⚡ {t.welcome.tryAdminDemo}
+          </button>
+        </div>
 
         {/* Feature Cards */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6 max-w-5xl w-full">
