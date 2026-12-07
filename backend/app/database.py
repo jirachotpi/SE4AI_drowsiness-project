@@ -3,6 +3,7 @@ import json
 import os
 import sqlite3
 import threading
+import time
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
@@ -309,11 +310,13 @@ class ResilientCollectionProxy:
         return ResilientCursorProxy(self._db, self._name, query or {}, projection)
 
     async def _call(self, method_name: str, *args, **kwargs):
+        if self._db.use_sqlite:
+            await self._db.maybe_recover_mongodb()
         if not self._db.use_sqlite:
             try:
                 motor_col = getattr(self._db.mongo_db, self._name)
                 return await getattr(motor_col, method_name)(*args, **kwargs)
-            except PyMongoError as exc:
+            except Exception as exc:
                 self._db.activate_sqlite_fallback(str(exc))
         sqlite_col = self._db.sqlite_store.collection(self._name)
         return await getattr(sqlite_col, method_name)(*args, **kwargs)
@@ -345,18 +348,53 @@ class ResilientDatabase:
         self.mongo_db = None
         self.use_sqlite = False
         self.fallback_reason: Optional[str] = None
+        self._last_recovery_attempt = 0.0
+        self._init_mongo_client()
 
+    def _init_mongo_client(self) -> bool:
         try:
-            self.mongo_client = AsyncIOMotorClient(
-                mongo_uri, serverSelectionTimeoutMS=3500
+            client = AsyncIOMotorClient(
+                self.mongo_uri, serverSelectionTimeoutMS=4000
             )
             try:
-                self.mongo_db = self.mongo_client.get_default_database()
+                mdb = client.get_default_database()
             except ConfigurationError:
-                self.mongo_db = self.mongo_client["drowsiness_db"]
+                mdb = client["drowsiness_db"]
+            self.mongo_client = client
+            self.mongo_db = mdb
+            self.use_sqlite = False
+            self.fallback_reason = None
             print("MongoDB client initialized.")
+            return True
         except Exception as exc:
             self.activate_sqlite_fallback(str(exc))
+            return False
+
+    async def maybe_recover_mongodb(self, force: bool = False) -> bool:
+        if not self.use_sqlite:
+            return True
+        now = time.monotonic()
+        if not force and (now - self._last_recovery_attempt) < 30.0:
+            return False
+        self._last_recovery_attempt = now
+        try:
+            client = AsyncIOMotorClient(
+                self.mongo_uri, serverSelectionTimeoutMS=3500
+            )
+            await client.admin.command("ping")
+            try:
+                mdb = client.get_default_database()
+            except ConfigurationError:
+                mdb = client["drowsiness_db"]
+            self.mongo_client = client
+            self.mongo_db = mdb
+            self.use_sqlite = False
+            self.fallback_reason = None
+            print("[INFO] Reconnected to MongoDB Atlas successfully.")
+            return True
+        except Exception as exc:
+            self.fallback_reason = str(exc)
+            return False
 
     def activate_sqlite_fallback(self, reason: str):
         if not self.use_sqlite:

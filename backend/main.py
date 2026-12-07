@@ -49,6 +49,8 @@ async def root():
 
 @app.get("/api/health")
 async def api_health():
+    if db.use_sqlite:
+        await db.maybe_recover_mongodb(force=True)
     return {
         "status": "ok",
         "service": "Drowsiness Detection AI API",
