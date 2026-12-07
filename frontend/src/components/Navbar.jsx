@@ -69,14 +69,6 @@ function Navbar({ user, onLogout, engineHealth, onStartDemo }) {
           <div className="hidden md:flex items-center gap-5">
             {!user ? (
               <>
-                <a
-                  href="https://github.com/jirachotpi"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="text-xs font-semibold text-slate-500 hover:text-blue-600 transition-colors"
-                >
-                  {t.nav.portfolio}
-                </a>
                 <button
                   onClick={toggleLang}
                   className="px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-bold text-slate-700 transition-colors cursor-pointer"

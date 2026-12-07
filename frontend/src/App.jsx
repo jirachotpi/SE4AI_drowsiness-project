@@ -60,14 +60,6 @@ function DemoModeBanner({ user, onSwitchDemoRole, onExitDemo }) {
           >
             {t.demoBanner.exitToLogin}
           </button>
-          <a
-            href="https://github.com/jirachotpi"
-            target="_blank"
-            rel="noreferrer"
-            className="hidden sm:inline text-slate-300 hover:text-white font-semibold underline-offset-2 hover:underline ml-1"
-          >
-            {t.demoBanner.allProjects}
-          </a>
         </div>
       </div>
     </div>
