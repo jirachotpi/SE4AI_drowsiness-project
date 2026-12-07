@@ -6,7 +6,7 @@ export const API_URL = (import.meta.env.VITE_API_URL || DEFAULT_API_URL).replace
 
 const api = axios.create({
   baseURL: API_URL,
-  timeout: 8000,
+  timeout: 45000,
 });
 
 const defaultAdapter = axios.getAdapter(axios.defaults.adapter);

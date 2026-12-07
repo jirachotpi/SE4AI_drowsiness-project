@@ -136,21 +136,32 @@ function App() {
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 3500);
+    const fallbackTimer = setTimeout(() => {
+      if (!cancelled) setEngineHealth((prev) => (prev === "checking" ? "edge" : prev));
+    }, 3500);
+
+    // Keep background wake-up request open up to 45s so Render Free Tier cold start completes cleanly
+    const hardTimeout = setTimeout(() => controller.abort(), 45000);
 
     fetch(`${API_URL}/health`, { signal: controller.signal })
       .then((res) => {
-        if (res.ok) setEngineHealth("cloud");
-        else setEngineHealth("edge");
+        if (!cancelled && res.ok) setEngineHealth("cloud");
+        else if (!cancelled) setEngineHealth("edge");
       })
       .catch(() => {
-        setEngineHealth("edge");
+        if (!cancelled) setEngineHealth("edge");
       })
-      .finally(() => clearTimeout(timer));
+      .finally(() => {
+        clearTimeout(fallbackTimer);
+        clearTimeout(hardTimeout);
+      });
 
     return () => {
-      clearTimeout(timer);
+      cancelled = true;
+      clearTimeout(fallbackTimer);
+      clearTimeout(hardTimeout);
       controller.abort();
     };
   }, []);

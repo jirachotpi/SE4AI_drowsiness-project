@@ -189,6 +189,17 @@ function WebcamCapture({ user }) {
     [isMuted, sysConfig.WARNING_DURATION]
   );
 
+  const dismissDangerModal = useCallback(() => {
+    showModalRef.current = false;
+    setShowDangerModal(false);
+    logicState.current.drowsyEventCount = 0;
+    logicState.current.consecutiveClosedMs = 0;
+    logicState.current.hasCountedDrowsyThisTime = false;
+    handleSound("stop");
+    setAlertColor("green");
+    setStatusState({ mode: "safe", sec: "0.0" });
+  }, [handleSound]);
+
   const resetSystem = useCallback(() => {
     handleSound("stop");
     const now = Date.now();
@@ -783,8 +794,20 @@ function WebcamCapture({ user }) {
               initial={{ scale: 0.9, y: 20 }}
               animate={{ scale: 1, y: 0 }}
               exit={{ scale: 0.9, y: 20 }}
-              className="bg-white rounded-3xl p-8 max-w-md w-full shadow-2xl border-4 border-rose-500 flex flex-col items-center text-center"
+              className="relative bg-white rounded-3xl p-8 max-w-md w-full shadow-2xl border-4 border-rose-500 flex flex-col items-center text-center"
             >
+              <button
+                type="button"
+                onClick={dismissDangerModal}
+                aria-label={t.cameraPage.closeModalAria}
+                title={t.cameraPage.closeModalAria}
+                className="absolute top-4 right-4 w-9 h-9 rounded-full bg-slate-100 hover:bg-rose-100 text-slate-500 hover:text-rose-600 flex items-center justify-center transition-colors cursor-pointer"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor" className="w-5 h-5">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M6 18 18 6M6 6l12 12" />
+                </svg>
+              </button>
+
               <div className="w-20 h-20 bg-rose-100 text-rose-600 rounded-full flex items-center justify-center mb-5 shadow-inner animate-pulse">
                 <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor" className="w-10 h-10">
                   <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3Z" />

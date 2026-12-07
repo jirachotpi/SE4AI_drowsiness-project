@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import api from "../api";
 import { useLanguage } from "../i18n/LanguageContext";
+import { clearDemoSession } from "../lib/demoStore";
 
 function Register() {
   const { t } = useLanguage();
@@ -28,6 +29,7 @@ function Register() {
     e.preventDefault();
     setIsLoading(true);
     setErrorMsg("");
+    clearDemoSession();
     try {
       const payload = {
         ...formData,

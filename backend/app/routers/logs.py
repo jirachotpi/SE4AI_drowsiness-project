@@ -44,7 +44,9 @@ async def get_stats(
     accept_language: Optional[str] = Header(default="en"),
 ):
     is_th = (lang == "th") or (
-        lang is None and accept_language and accept_language.lower().startswith("th")
+        lang is None
+        and isinstance(accept_language, str)
+        and accept_language.lower().startswith("th")
     )
     now = datetime.utcnow() + timedelta(hours=7)
     stats = {}

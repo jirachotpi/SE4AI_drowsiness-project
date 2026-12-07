@@ -6,6 +6,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+from app.database import db
 from app.routers import auth, logs, detection, admin
 
 app = FastAPI(
@@ -52,6 +53,7 @@ async def api_health():
         "status": "ok",
         "service": "Drowsiness Detection AI API",
         "engine": "MediaPipe FaceMesh + EAR",
+        "database": db.mode,
         "version": "2.0.0",
     }
 

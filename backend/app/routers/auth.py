@@ -16,7 +16,7 @@ load_dotenv()
 router = APIRouter()
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
-SECRET_KEY = os.getenv("SECRET_KEY", "fallback-key-for-local-testing")
+SECRET_KEY = os.getenv("SECRET_KEY", "fallback-secret-key-for-local-dev-32b")
 ALGORITHM = os.getenv("ALGORITHM", "HS256")
 ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", 1440))
 
@@ -24,7 +24,7 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="api/login")
 
 
 def _msg(accept_language: Optional[str], en: str, th: str) -> str:
-    if accept_language and accept_language.lower().startswith("th"):
+    if isinstance(accept_language, str) and accept_language.lower().startswith("th"):
         return th
     return en
 

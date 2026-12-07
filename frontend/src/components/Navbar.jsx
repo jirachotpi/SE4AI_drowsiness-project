@@ -80,15 +80,21 @@ function Navbar({ user, onLogout, engineHealth, onStartDemo }) {
                 >
                   {lang === "en" ? "TH ไทย" : "EN"}
                 </button>
+                <button
+                  onClick={handleQuickDemo}
+                  className="text-xs font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 px-3 py-1.5 rounded-lg transition-colors cursor-pointer"
+                >
+                  {lang === "en" ? "Live Demo" : "ทดลอง Demo"}
+                </button>
                 <Link to="/login" className={navLinkClass("/login")}>
                   {t.nav.signIn}
                 </Link>
-                <button
-                  onClick={handleQuickDemo}
-                  className="text-sm font-bold bg-blue-600 text-white px-4 py-2 rounded-xl hover:bg-blue-700 transition-colors shadow-sm cursor-pointer"
+                <Link
+                  to="/register"
+                  className="text-sm font-bold bg-slate-900 text-white px-4 py-2 rounded-xl hover:bg-slate-800 transition-colors shadow-sm"
                 >
-                  {t.welcome.tryDriverDemo}
-                </button>
+                  {t.nav.getStarted}
+                </Link>
               </>
             ) : (
               <>
