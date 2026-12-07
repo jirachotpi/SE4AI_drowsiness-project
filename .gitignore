@@ -4,20 +4,26 @@ Thumbs.db
 .vscode/
 .idea/
 
-# --- Backend (Python) ---
-backend/venv/
-backend/.env
-backend/__pycache__/
-backend/*.py[cod]
-
-# --- Frontend (React/Vite) ---
-frontend/node_modules/
-frontend/dist/
-frontend/.env
-frontend/*.local
-frontend/npm-debug.log*
-
-# --- Root Level ---
+# --- Environment & Secrets (NEVER COMMIT) ---
 .env
+.env.*
+**/.env
+**/.env.*
+!.env.example
+!**/.env.example
+
+# --- Backend (Python) ---
 venv/
+backend/venv/
+__pycache__/
+**/__pycache__/
+*.py[cod]
+
+# --- Frontend (React / Vite) ---
 node_modules/
+frontend/node_modules/
+dist/
+frontend/dist/
+*.local
+npm-debug.log*
+frontend/npm-debug.log*

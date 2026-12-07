@@ -1,420 +1,727 @@
-// --- frontend/src/pages/WebcamCapture.jsx ---
-import React, { useRef, useState, useEffect } from "react";
-// 💡 เปลี่ยนจากการใช้ axios ปกติ มาเป็นตัวจัดการ api ของเรา
-import api from "../api"; 
+import React, { useRef, useState, useEffect, useCallback } from "react";
+import api from "../api";
 import { motion, AnimatePresence } from "framer-motion";
+import { useLanguage } from "../i18n/LanguageContext";
+import { detectVideoFrame, getFaceLandmarker } from "../lib/faceMeshEngine";
 
 function WebcamCapture({ user }) {
-  // ==========================================
-  // 1. ตัวแปรและ State (VARIABLES)
-  // ==========================================
+  const { t } = useLanguage();
+
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
+
   const [isStreaming, setIsStreaming] = useState(false);
-  
+  const [isSimulating, setIsSimulating] = useState(false);
+  const [simScenario, setSimScenario] = useState("microsleep");
+  const [engineMode, setEngineMode] = useState("edge"); // 'edge' | 'cloud'
+
   const [sysConfig, setSysConfig] = useState({
-    INTERVAL_MS: 200,
+    INTERVAL_MS: 100,
+    EAR_THRESHOLD: 0.21,
     THRESH_LONG_BLINK: 0.4,
-    THRESH_MICROSLEEP: 1.0,
-    THRESH_DEEP_SLEEP: 2.0,
+    THRESH_MICROSLEEP: 1.5,
+    THRESH_DEEP_SLEEP: 3.0,
     THRESH_STARING: 8.0,
     THRESH_FREQ_COUNT: 5,
     COOLDOWN_MS: 60000,
     RECOVERY_TIME: 3.0,
     WARNING_DURATION: 1000,
-    PATH_WARNING_SOUND: "/Orange_alarm.mp3", 
-    PATH_DANGER_SOUND: "/Red_alarm.mp3"
+    PATH_WARNING_SOUND: "/Orange_alarm.mp3",
+    PATH_DANGER_SOUND: "/Red_alarm.mp3",
   });
-  
-  const [statusText, setStatusText] = useState("รอระบบเริ่มทำงาน...");
-  const [alertColor, setAlertColor] = useState("gray"); 
-  const [debugInfo, setDebugInfo] = useState("");
+
+  const [statusState, setStatusState] = useState({ mode: "waiting", sec: "0.0" });
+  const [alertColor, setAlertColor] = useState("gray");
+  const [liveEar, setLiveEar] = useState("0.00");
+  const [liveStare, setLiveStare] = useState("0.0s");
 
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [sessionDrowsyCount, setSessionDrowsyCount] = useState(0);
-  
   const [showDangerModal, setShowDangerModal] = useState(false);
-
-  const warningAudioRef = useRef(null);
-  const dangerAudioRef = useRef(null); 
   const [isMuted, setIsMuted] = useState(false);
 
+  const warningAudioRef = useRef(null);
+  const dangerAudioRef = useRef(null);
+  const alertColorRef = useRef("gray");
+  const showModalRef = useRef(false);
+  const earHistoryRef = useRef([]);
+  const lastVideoTimestampRef = useRef(-1);
+
   const logicState = useRef({
-    consecutiveClosedFrames: 0,
-    consecutiveOpenFrames: 0,
+    consecutiveClosedMs: 0,
+    consecutiveOpenMs: 0,
     drowsyEventCount: 0,
     lastDrowsyEventTime: Date.now(),
     lastBlinkTime: Date.now(),
     isPlayingDanger: false,
     isPlayingWarning: false,
-    hasCountedDrowsyThisTime: false
+    hasCountedDrowsyThisTime: false,
+    lastTickTime: Date.now(),
   });
-  
-  const latestEarRef = useRef(0.0);       
-  const eventStartTimeRef = useRef(null); 
-  const isLoggingRef = useRef(false);     
+
+  const latestEarRef = useRef(0.0);
+  const eventStartTimeRef = useRef(null);
+  const isLoggingRef = useRef(false);
   const eventEarRef = useRef(0.0);
   const currentEventCauseRef = useRef("drowsy");
 
-  // ==========================================
-  // 2. ฟังก์ชันหลักของระบบตรวจจับ
-  // ==========================================
+  useEffect(() => {
+    alertColorRef.current = alertColor;
+  }, [alertColor]);
+
+  useEffect(() => {
+    showModalRef.current = showDangerModal;
+  }, [showDangerModal]);
+
   useEffect(() => {
     const fetchConfig = async () => {
       try {
-        // 💡 เปลี่ยนมาใช้ api.get
         const res = await api.get("/admin/config");
-        setSysConfig(prev => ({
+        setSysConfig((prev) => ({
           ...prev,
-          THRESH_MICROSLEEP: res.data.drowsy_time,
-          THRESH_DEEP_SLEEP: res.data.sleep_time,
-          THRESH_STARING: res.data.staring_time || 8.0
+          EAR_THRESHOLD: res.data.ear_threshold ?? 0.21,
+          THRESH_MICROSLEEP: res.data.drowsy_time ?? 1.5,
+          THRESH_DEEP_SLEEP: res.data.sleep_time ?? 3.0,
+          THRESH_STARING: res.data.staring_time ?? 8.0,
         }));
-      } catch (err) {
-        console.error("ไม่สามารถดึงการตั้งค่าได้ ใช้ค่าเริ่มต้นแทน", err);
+      } catch {
+        // fallback defaults already set
       }
     };
     fetchConfig();
+
+    const params = new URLSearchParams(window.location.search);
+    const simParam = params.get("sim");
+    if (simParam && ["normal", "microsleep", "deep_sleep", "staring"].includes(simParam)) {
+      setSimScenario(simParam);
+      setStatusState({ mode: "safe", sec: "0.0" });
+      setAlertColor("green");
+      setIsSimulating(true);
+    }
   }, []);
+
+  const activeRunning = isStreaming || isSimulating;
 
   useEffect(() => {
     let interval;
-    if (isStreaming) {
+    if (activeRunning) {
       interval = setInterval(() => {
-        setElapsedSeconds(prev => prev + 1);
+        setElapsedSeconds((prev) => prev + 1);
       }, 1000);
-    } else {
-      clearInterval(interval);
     }
     return () => clearInterval(interval);
-  }, [isStreaming]);
+  }, [activeRunning]);
 
   const formatTime = (totalSeconds) => {
-    const h = Math.floor(totalSeconds / 3600).toString().padStart(2, '0');
-    const m = Math.floor((totalSeconds % 3600) / 60).toString().padStart(2, '0');
-    const s = (totalSeconds % 60).toString().padStart(2, '0');
+    const h = Math.floor(totalSeconds / 3600).toString().padStart(2, "0");
+    const m = Math.floor((totalSeconds % 3600) / 60).toString().padStart(2, "0");
+    const s = (totalSeconds % 60).toString().padStart(2, "0");
     return `${h}:${m}:${s}`;
   };
 
-  const saveLog = async (eventType, duration, ear) => {
-    try {
-      const username = user ? user.username : "Guest";
-      // 💡 เปลี่ยนมาใช้ api.post
-      await api.post("/logs", {
-        user_id: username,
-        event_type: eventType,
-        ear_value: ear,        
-        duration_ms: duration  
-      });
-    } catch (err) {
-      console.error("บันทึก Log ไม่สำเร็จ:", err);
-    }
-  };
+  const saveLog = useCallback(
+    async (eventType, duration, ear) => {
+      try {
+        const username = user ? user.username : "demo_driver";
+        await api.post("/logs", {
+          user_id: username,
+          event_type: eventType,
+          ear_value: Number(ear.toFixed(3)),
+          duration_ms: Math.round(duration),
+        });
+      } catch (err) {
+        console.error("Failed to save fatigue log:", err);
+      }
+    },
+    [user]
+  );
 
-  const resetSystem = () => {
-    if (warningAudioRef.current) {
-        warningAudioRef.current.pause();
-        warningAudioRef.current.currentTime = 0;
-    }
-    if (dangerAudioRef.current) {
-        dangerAudioRef.current.pause();
-        dangerAudioRef.current.currentTime = 0;
-    }
+  const handleSound = useCallback(
+    (type) => {
+      if (isMuted) return;
+      if (type === "stop") {
+        if (dangerAudioRef.current) {
+          dangerAudioRef.current.pause();
+          dangerAudioRef.current.currentTime = 0;
+        }
+        if (warningAudioRef.current) {
+          warningAudioRef.current.pause();
+          warningAudioRef.current.currentTime = 0;
+        }
+        logicState.current.isPlayingDanger = false;
+        logicState.current.isPlayingWarning = false;
+        return;
+      }
 
+      if (type === "danger") {
+        if (warningAudioRef.current) {
+          warningAudioRef.current.pause();
+          warningAudioRef.current.currentTime = 0;
+          logicState.current.isPlayingWarning = false;
+        }
+        if (!logicState.current.isPlayingDanger && dangerAudioRef.current) {
+          logicState.current.isPlayingDanger = true;
+          dangerAudioRef.current.currentTime = 0;
+          dangerAudioRef.current.play().catch(() => {});
+        }
+      }
+
+      if (type === "warning") {
+        if (
+          !logicState.current.isPlayingWarning &&
+          !logicState.current.isPlayingDanger &&
+          warningAudioRef.current
+        ) {
+          logicState.current.isPlayingWarning = true;
+          warningAudioRef.current.currentTime = 0;
+          warningAudioRef.current.play().catch(() => {});
+
+          setTimeout(() => {
+            if (!logicState.current.isPlayingDanger && warningAudioRef.current) {
+              warningAudioRef.current.pause();
+              warningAudioRef.current.currentTime = 0;
+            }
+            logicState.current.isPlayingWarning = false;
+          }, sysConfig.WARNING_DURATION);
+        }
+      }
+    },
+    [isMuted, sysConfig.WARNING_DURATION]
+  );
+
+  const resetSystem = useCallback(() => {
+    handleSound("stop");
+    const now = Date.now();
     logicState.current = {
-      consecutiveClosedFrames: 0,
-      consecutiveOpenFrames: 0,
+      consecutiveClosedMs: 0,
+      consecutiveOpenMs: 0,
       drowsyEventCount: 0,
-      lastDrowsyEventTime: Date.now(),
-      lastBlinkTime: Date.now(),
+      lastDrowsyEventTime: now,
+      lastBlinkTime: now,
       isPlayingDanger: false,
       isPlayingWarning: false,
-      hasCountedDrowsyThisTime: false
+      hasCountedDrowsyThisTime: false,
+      lastTickTime: now,
     };
+    earHistoryRef.current = [];
     eventStartTimeRef.current = null;
     isLoggingRef.current = false;
     latestEarRef.current = 0.0;
     currentEventCauseRef.current = "drowsy";
 
     setElapsedSeconds(0);
-    setSessionDrowsyCount(0); 
+    setSessionDrowsyCount(0);
     setShowDangerModal(false);
-
-    setStatusText("ระบบพร้อมทำงาน...");
+    setStatusState({ mode: "safe", sec: "0.0" });
     setAlertColor("green");
-    setDebugInfo("ค่าทั้งหมดถูกรีเซตแล้ว");
-  };
+    setLiveEar("0.29");
+    setLiveStare("0.0s");
+  }, [handleSound]);
 
-  const handleSound = (type) => {
-    if (isMuted) return;
-    if (type === "stop") {
-        if (dangerAudioRef.current) {
-            dangerAudioRef.current.pause();
-            dangerAudioRef.current.currentTime = 0;
-        }
-        if (warningAudioRef.current) {
-            warningAudioRef.current.pause();
-            warningAudioRef.current.currentTime = 0;
-        }
-        logicState.current.isPlayingDanger = false;
-        logicState.current.isPlayingWarning = false;
-        return;
-    }
+  const analyzeFatigue = useCallback(
+    (data) => {
+      const now = Date.now();
+      const state = logicState.current;
+      const dtMs = Math.min(400, Math.max(30, now - state.lastTickTime));
+      state.lastTickTime = now;
 
-    if (type === "danger") {
-        if (warningAudioRef.current) {
-            warningAudioRef.current.pause();
-            warningAudioRef.current.currentTime = 0;
-            logicState.current.isPlayingWarning = false;
-        }
-
-        if (!logicState.current.isPlayingDanger && dangerAudioRef.current) {
-            logicState.current.isPlayingDanger = true;
-            dangerAudioRef.current.currentTime = 0;
-            dangerAudioRef.current.play().catch((e) => console.log("Audio play error:", e));
-        }
-    }
-
-    if (type === "warning") {
-        if (!logicState.current.isPlayingWarning && !logicState.current.isPlayingDanger && warningAudioRef.current) {
-            logicState.current.isPlayingWarning = true;
-            warningAudioRef.current.currentTime = 0;
-            warningAudioRef.current.play().catch((e) => console.log("Audio play error:", e));
-
-            setTimeout(() => {
-                if (!logicState.current.isPlayingDanger && warningAudioRef.current) {
-                    warningAudioRef.current.pause();
-                    warningAudioRef.current.currentTime = 0;
-                }
-                logicState.current.isPlayingWarning = false; 
-            }, sysConfig.WARNING_DURATION);
-        }
-    }
-  };
-  
-  const captureAndDetect = async () => {
-    if (!videoRef.current || !isStreaming) return;
-    const video = videoRef.current;
-    if (video.videoWidth === 0 || video.videoHeight === 0) return;
-
-    const tempCanvas = document.createElement("canvas");
-    tempCanvas.width = video.videoWidth;
-    tempCanvas.height = video.videoHeight;
-    const ctx = tempCanvas.getContext("2d");
-    ctx.drawImage(video, 0, 0);
-    tempCanvas.toBlob(async (blob) => {
-      if (!blob) return;
-      const formData = new FormData();
-      formData.append("file", blob, "frame.jpg");
-
-      try {
-        // 💡 เปลี่ยนมาใช้ api.post
-        const res = await api.post("/detect", formData);
-        const data = res.data;
-        drawOverlay(data.face_box, data.ear);
-        analyzeFatigue(data);
-      } catch (err) {
-        console.error("API Error:", err.response?.data || err.message);
-      }
-    }, "image/jpeg");
-  };
-
-  const analyzeFatigue = (data) => {
-    if (data.ear) latestEarRef.current = data.ear;
-
-    const NOW = Date.now();
-    const state = logicState.current;
-
-    if (data.status === "no_face") {
-        setStatusText("ไม่พบใบหน้า");
+      if (data.status === "no_face") {
+        setStatusState({ mode: "no_face", sec: "0.0" });
         setAlertColor("gray");
-        state.consecutiveClosedFrames = 0;
-        state.consecutiveOpenFrames = 0;
+        state.consecutiveClosedMs = 0;
+        state.consecutiveOpenMs = 0;
         handleSound("stop");
         return;
-    }
+      }
 
-    if (NOW - state.lastDrowsyEventTime > sysConfig.COOLDOWN_MS) {
+      latestEarRef.current = data.ear;
+      earHistoryRef.current = [...earHistoryRef.current.slice(-59), data.ear];
+
+      if (now - state.lastDrowsyEventTime > sysConfig.COOLDOWN_MS) {
         state.drowsyEventCount = 0;
-    }
+      }
 
-    let openDuration = 0; // 💡 [NEW] ประกาศตัวแปรเก็บเวลาลืมตา
+      let openDuration = 0;
 
-    if (data.is_eye_closed) {
-        state.consecutiveClosedFrames += 1;
-        state.consecutiveOpenFrames = 0;
-        state.lastBlinkTime = NOW; 
-        
-        const closedDuration = state.consecutiveClosedFrames * (sysConfig.INTERVAL_MS / 1000);
-        
-        if (closedDuration >= sysConfig.THRESH_MICROSLEEP && !state.hasCountedDrowsyThisTime) {
-            state.hasCountedDrowsyThisTime = true; 
-            state.drowsyEventCount += 1;
-            state.lastDrowsyEventTime = NOW;
+      if (data.is_eye_closed) {
+        state.consecutiveClosedMs += dtMs;
+        state.consecutiveOpenMs = 0;
+        state.lastBlinkTime = now;
 
-            setSessionDrowsyCount(prev => {
-                const newCount = prev + 1;
-                if (newCount >= sysConfig.THRESH_FREQ_COUNT) {
-                    setShowDangerModal(true); 
-                    handleSound("danger"); 
-                    return 0; 
-                }
-                return newCount;
-            });
-        }
-    } else {
-        state.consecutiveOpenFrames += 1;
-        openDuration = state.consecutiveOpenFrames * (sysConfig.INTERVAL_MS / 1000);
-        
-        // 💡 [UPDATE] เช็กว่าลืมตาครบ 3 วิ (RECOVERY_TIME) หรือยัง
-        if (openDuration >= sysConfig.RECOVERY_TIME) {
-            state.drowsyEventCount = 0;
-            // ถ้าระบบขึ้น Modal อยู่ ให้ทำการปิดอัตโนมัติเมื่อลืมตาครบ
-            if (showDangerModal) {
-                setShowDangerModal(false);
+        const closedSec = state.consecutiveClosedMs / 1000;
+        if (closedSec >= sysConfig.THRESH_MICROSLEEP && !state.hasCountedDrowsyThisTime) {
+          state.hasCountedDrowsyThisTime = true;
+          state.drowsyEventCount += 1;
+          state.lastDrowsyEventTime = now;
+
+          setSessionDrowsyCount((prev) => {
+            const nextCount = prev + 1;
+            if (nextCount >= sysConfig.THRESH_FREQ_COUNT) {
+              setShowDangerModal(true);
+              handleSound("danger");
+              return 0;
             }
+            return nextCount;
+          });
         }
-        state.consecutiveClosedFrames = 0;
-        state.hasCountedDrowsyThisTime = false; 
-    }
+      } else {
+        state.consecutiveOpenMs += dtMs;
+        openDuration = state.consecutiveOpenMs / 1000;
 
-    const currentClosedSeconds = (state.consecutiveClosedFrames * (sysConfig.INTERVAL_MS / 1000));
-    const stareSeconds = ((NOW - state.lastBlinkTime) / 1000);
-    
-    // 💡 [UPDATE] ถ้ามี Modal สีแดงขึ้นอยู่ ให้ค้างสถานะสีแดง และแสดงเวลาลืมตาที่เหลือเพื่อปลดล็อก!
-    if (showDangerModal) {
+        if (openDuration >= sysConfig.RECOVERY_TIME) {
+          state.drowsyEventCount = 0;
+          if (showModalRef.current) {
+            setShowDangerModal(false);
+          }
+        }
+        state.consecutiveClosedMs = 0;
+        state.hasCountedDrowsyThisTime = false;
+      }
+
+      const currentClosedSeconds = state.consecutiveClosedMs / 1000;
+      const stareSeconds = (now - state.lastBlinkTime) / 1000;
+
+      setLiveEar(data.ear.toFixed(2));
+      setLiveStare(`${stareSeconds.toFixed(1)}s`);
+
+      if (showModalRef.current) {
         setAlertColor("red");
-        const remainingToWake = Math.max(0, sysConfig.RECOVERY_TIME - openDuration).toFixed(1);
-        setStatusText(`ลืมตาอีก ${remainingToWake}s เพื่อยกเลิก`);
-        setDebugInfo(`EAR: ${data.ear} | Stare: ${stareSeconds.toFixed(1)}s`);
-        return; // บังคับไม่ให้โค้ดข้างล่างเปลี่ยนสีจนกว่า Modal จะหายไป
-    }
+        const remaining = Math.max(0, sysConfig.RECOVERY_TIME - openDuration).toFixed(1);
+        setStatusState({ mode: "wake_countdown", sec: remaining });
+        return;
+      }
 
-    if (currentClosedSeconds >= sysConfig.THRESH_DEEP_SLEEP || 
-        stareSeconds >= sysConfig.THRESH_STARING || 
-        state.drowsyEventCount >= sysConfig.THRESH_FREQ_COUNT) {
-        
+      if (
+        currentClosedSeconds >= sysConfig.THRESH_DEEP_SLEEP ||
+        stareSeconds >= sysConfig.THRESH_STARING ||
+        state.drowsyEventCount >= sysConfig.THRESH_FREQ_COUNT
+      ) {
         if (stareSeconds >= sysConfig.THRESH_STARING) {
-            currentEventCauseRef.current = "staring"; 
+          currentEventCauseRef.current = "staring";
         } else if (currentClosedSeconds >= sysConfig.THRESH_DEEP_SLEEP) {
-            currentEventCauseRef.current = "deep_sleep"; 
+          currentEventCauseRef.current = "deep_sleep";
         } else {
-            currentEventCauseRef.current = "drowsy";
+          currentEventCauseRef.current = "drowsy";
+        }
+        setAlertColor("red");
+        setStatusState({ mode: "danger", sec: currentClosedSeconds.toFixed(1) });
+        handleSound("danger");
+      } else if (currentClosedSeconds >= sysConfig.THRESH_MICROSLEEP) {
+        currentEventCauseRef.current = "drowsy";
+        setAlertColor("orange");
+        setStatusState({ mode: "microsleep", sec: currentClosedSeconds.toFixed(1) });
+        handleSound("warning");
+      } else if (currentClosedSeconds >= sysConfig.THRESH_LONG_BLINK) {
+        setAlertColor("yellow");
+        setStatusState({ mode: "long_blink", sec: currentClosedSeconds.toFixed(1) });
+        handleSound("stop");
+      } else {
+        setAlertColor("green");
+        setStatusState({ mode: "safe", sec: "0.0" });
+        handleSound("stop");
+      }
+    },
+    [handleSound, sysConfig]
+  );
+
+  const getActiveHexColor = useCallback(() => {
+    const c = alertColorRef.current;
+    if (c === "red" || showModalRef.current) return "#e11d48";
+    if (c === "orange") return "#f97316";
+    if (c === "yellow") return "#fbbf24";
+    if (c === "gray") return "#94a3b8";
+    return "#10b981";
+  }, []);
+
+  const drawLiveOverlay = useCallback(
+    (box, ear, eyePoints) => {
+      if (!canvasRef.current || !videoRef.current) return;
+      const canvas = canvasRef.current;
+      const video = videoRef.current;
+      const ctx = canvas.getContext("2d");
+
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      if (!box) return;
+      const color = getActiveHexColor();
+      const canvasWidth = canvas.width;
+      const flippedX = canvasWidth - box[0] - box[2];
+
+      // Bounding Box
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 3;
+      ctx.strokeRect(flippedX, box[1], box[2], box[3]);
+
+      // Top EAR pill
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.roundRect(flippedX, Math.max(4, box[1] - 32), 124, 30, [8, 8, 0, 0]);
+      ctx.fill();
+
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "bold 14px ui-monospace, SFMono-Regular, Menlo, monospace";
+      ctx.fillText(`EAR: ${ear.toFixed(2)}`, flippedX + 10, Math.max(24, box[1] - 12));
+
+      // Periocular 6-point eye contours
+      if (eyePoints) {
+        [eyePoints.left, eyePoints.right].forEach((pts) => {
+          if (!pts || pts.length === 0) return;
+          ctx.beginPath();
+          pts.forEach((pt, i) => {
+            const mx = canvasWidth - pt.x;
+            const my = pt.y;
+            if (i === 0) ctx.moveTo(mx, my);
+            else ctx.lineTo(mx, my);
+          });
+          ctx.closePath();
+          ctx.strokeStyle = "#38bdf8";
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        });
+      }
+    },
+    [getActiveHexColor]
+  );
+
+  // Live Webcam Detection Loop (In-Browser MediaPipe FaceLandmarker with Cloud API fallback)
+  useEffect(() => {
+    if (!isStreaming) return;
+    let cancelled = false;
+    let timerId;
+
+    const runDetectionLoop = async () => {
+      let landmarker = null;
+      try {
+        setStatusState({ mode: "loading_model", sec: "0.0" });
+        landmarker = await getFaceLandmarker();
+        if (!cancelled) {
+          setEngineMode("edge");
+          setStatusState({ mode: "safe", sec: "0.0" });
+        }
+      } catch {
+        if (!cancelled) setEngineMode("cloud");
+      }
+
+      const tick = async () => {
+        if (cancelled || !videoRef.current) return;
+        const video = videoRef.current;
+        if (video.readyState >= 2 && video.videoWidth > 0) {
+          if (landmarker) {
+            const ts = Math.max(performance.now(), lastVideoTimestampRef.current + 1);
+            lastVideoTimestampRef.current = ts;
+            const data = detectVideoFrame(landmarker, video, ts, sysConfig.EAR_THRESHOLD);
+            if (data) {
+              drawLiveOverlay(data.face_box, data.ear, data.eye_points);
+              analyzeFatigue(data);
+            }
+          } else {
+            // Fallback to FastAPI backend
+            const tempCanvas = document.createElement("canvas");
+            tempCanvas.width = video.videoWidth;
+            tempCanvas.height = video.videoHeight;
+            tempCanvas.getContext("2d").drawImage(video, 0, 0);
+            tempCanvas.toBlob(async (blob) => {
+              if (!blob || cancelled) return;
+              const formData = new FormData();
+              formData.append("file", blob, "frame.jpg");
+              try {
+                const res = await api.post(
+                  `/detect?ear_threshold=${sysConfig.EAR_THRESHOLD}`,
+                  formData
+                );
+                drawLiveOverlay(res.data.face_box, res.data.ear || 0, null);
+                analyzeFatigue(res.data);
+              } catch {
+                // ignore transient network errors
+              }
+            }, "image/jpeg");
+          }
+        }
+        if (!cancelled) {
+          timerId = setTimeout(tick, sysConfig.INTERVAL_MS);
+        }
+      };
+
+      tick();
+    };
+
+    runDetectionLoop();
+    return () => {
+      cancelled = true;
+      clearTimeout(timerId);
+    };
+  }, [isStreaming, sysConfig.EAR_THRESHOLD, sysConfig.INTERVAL_MS, analyzeFatigue, drawLiveOverlay]);
+
+  // Built-in Synthetic Biometric Simulation Loop (for webcam-free testing on Vercel)
+  useEffect(() => {
+    if (!isSimulating) return;
+
+    const startTime = Date.now();
+    const interval = setInterval(() => {
+      const tSec = (Date.now() - startTime) / 1000;
+      let ear = 0.29;
+
+      if (simScenario === "normal") {
+        // Natural quick 180ms blink every 3.6 seconds
+        const cycle = tSec % 3.6;
+        ear = cycle < 0.18 ? 0.14 : 0.29 + Math.sin(tSec * 2.5) * 0.015;
+      } else if (simScenario === "microsleep") {
+        // 1.8s eye closure followed by 2.6s open recovery
+        const cycle = tSec % 4.4;
+        ear = cycle > 1.0 && cycle < 2.85 ? 0.13 : 0.29 + Math.sin(tSec * 2) * 0.01;
+      } else if (simScenario === "deep_sleep") {
+        // 3.6s deep eye closure followed by 3.5s wake recovery
+        const cycle = tSec % 7.2;
+        ear = cycle > 1.0 && cycle < 4.6 ? 0.11 : 0.29;
+      } else if (simScenario === "staring") {
+        // Continuous unblinking stare (EAR stays ~0.31 > threshold)
+        ear = 0.31 + Math.sin(tSec * 1.3) * 0.008;
+      }
+
+      const roundedEar = Number(ear.toFixed(3));
+      const isClosed = roundedEar < sysConfig.EAR_THRESHOLD;
+
+      analyzeFatigue({
+        status: "success",
+        ear: roundedEar,
+        is_eye_closed: isClosed,
+      });
+
+      // Draw synthetic biometric FaceMesh canvas
+      if (canvasRef.current) {
+        const canvas = canvasRef.current;
+        canvas.width = 640;
+        canvas.height = 480;
+        const ctx = canvas.getContext("2d");
+
+        // Dark slate biometric HUD backdrop
+        const grad = ctx.createLinearGradient(0, 0, 0, 480);
+        grad.addColorStop(0, "#0f172a");
+        grad.addColorStop(1, "#1e293b");
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, 640, 480);
+
+        // Subtle telemetry grid
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.08)";
+        ctx.lineWidth = 1;
+        for (let gx = 0; gx < 640; gx += 32) {
+          ctx.beginPath();
+          ctx.moveTo(gx, 0);
+          ctx.lineTo(gx, 480);
+          ctx.stroke();
+        }
+        for (let gy = 0; gy < 480; gy += 32) {
+          ctx.beginPath();
+          ctx.moveTo(0, gy);
+          ctx.lineTo(640, gy);
+          ctx.stroke();
         }
 
-        setAlertColor("red");
-        setStatusText("อันตราย! พักเดี๋ยวนี้");
-        handleSound("danger"); 
-    } else if (currentClosedSeconds >= sysConfig.THRESH_MICROSLEEP) {
-        currentEventCauseRef.current = "drowsy"; 
-        setAlertColor("orange");
-        setStatusText(`ระวัง! เริ่มวูบ (${currentClosedSeconds.toFixed(1)}s)`);
-        handleSound("warning"); 
-    } else if (currentClosedSeconds >= sysConfig.THRESH_LONG_BLINK) {
-        setAlertColor("yellow");
-        setStatusText(`ง่วงนอน... (${currentClosedSeconds.toFixed(1)}s)`);
-        handleSound("stop"); 
-    } else {
-        setAlertColor("green");
-        setStatusText("ปกติ (ขับขี่ปลอดภัย)");
-        handleSound("stop");
-    }
-    setDebugInfo(`EAR: ${data.ear} | Stare: ${stareSeconds.toFixed(1)}s`);
-  };
+        const accent = getActiveHexColor();
+        const cx = 320;
+        const cy = 205;
 
-  const drawOverlay = (box, ear) => {
-    if (!canvasRef.current || !videoRef.current) return;
-    const ctx = canvasRef.current.getContext("2d");
-    const video = videoRef.current;
-    
-    ctx.clearRect(0, 0, canvasRef.current.width, canvasRef.current.height);
-    canvasRef.current.width = video.videoWidth;
-    canvasRef.current.height = video.videoHeight;
-    
-    if (box) {
-        let color = "#10b981"; 
-        if (alertColor === "red" || showDangerModal) color = "#e11d48";
-        else if (alertColor === "orange") color = "#f97316";
-        else if (alertColor === "yellow") color = "#fbbf24";
-        else if (alertColor === "gray") color = "#94a3b8";
+        // Bounding Box
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 2.5;
+        ctx.strokeRect(cx - 115, cy - 130, 230, 265);
 
-        const canvasWidth = canvasRef.current.width;
-        const boxWidth = box[2];
-        const flippedX = canvasWidth - box[0] - boxWidth;
-
-        ctx.strokeStyle = color;
-        ctx.lineWidth = 4;
-        ctx.strokeRect(flippedX, box[1], boxWidth, box[3]);
-        
-        ctx.fillStyle = color;
+        // Label tag
+        ctx.fillStyle = accent;
         ctx.beginPath();
-        ctx.roundRect(flippedX, box[1] - 32, 110, 32, [6, 6, 0, 0]);
+        ctx.roundRect(cx - 115, cy - 160, 145, 30, [8, 8, 0, 0]);
         ctx.fill();
-        
-        ctx.fillStyle = "white";
-        ctx.font = "bold 16px sans-serif";
-        ctx.fillText(`EAR: ${ear}`, flippedX + 8, box[1] - 10);
-    }
-  };
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "bold 14px ui-monospace, SFMono-Regular, Menlo, monospace";
+        ctx.fillText(`EAR: ${roundedEar.toFixed(2)}`, cx - 103, cy - 140);
 
-  useEffect(() => {
-    let interval;
-    if (isStreaming) {
-      interval = setInterval(captureAndDetect, sysConfig.INTERVAL_MS);
-    }
+        // Stylized FaceMesh oval contour
+        ctx.strokeStyle = "rgba(56, 189, 248, 0.45)";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, 92, 116, 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Animated Left & Right 6-point periocular contours
+        const openRatio = Math.max(0.08, Math.min(1, (roundedEar - 0.09) / 0.22));
+        const eyeHalfH = 13 * openRatio;
+        [-42, 42].forEach((offsetX) => {
+          const ex = cx + offsetX;
+          const ey = cy - 18;
+          const pts = [
+            [ex - 24, ey],
+            [ex - 10, ey - eyeHalfH],
+            [ex + 10, ey - eyeHalfH],
+            [ex + 24, ey],
+            [ex + 10, ey + eyeHalfH],
+            [ex - 10, ey + eyeHalfH],
+          ];
+          ctx.beginPath();
+          pts.forEach(([px, py], idx) => {
+            if (idx === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          });
+          ctx.closePath();
+          ctx.fillStyle = isClosed ? "rgba(244, 63, 94, 0.25)" : "rgba(56, 189, 248, 0.18)";
+          ctx.fill();
+          ctx.strokeStyle = isClosed ? "#fb7185" : "#38bdf8";
+          ctx.lineWidth = 2.2;
+          ctx.stroke();
+
+          if (!isClosed) {
+            ctx.beginPath();
+            ctx.arc(ex, ey, Math.max(3, eyeHalfH * 0.55), 0, Math.PI * 2);
+            ctx.fillStyle = "#38bdf8";
+            ctx.fill();
+          }
+        });
+
+        // Bottom Live EAR Waveform Strip
+        const chartX = 36;
+        const chartY = 385;
+        const chartW = 568;
+        const chartH = 68;
+        ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.25)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(chartX, chartY, chartW, chartH, 10);
+        ctx.fill();
+        ctx.stroke();
+
+        // Threshold dashed line
+        const threshY =
+          chartY + chartH - ((sysConfig.EAR_THRESHOLD - 0.05) / 0.35) * chartH;
+        ctx.setLineDash([5, 5]);
+        ctx.strokeStyle = "rgba(251, 191, 36, 0.7)";
+        ctx.beginPath();
+        ctx.moveTo(chartX + 8, threshY);
+        ctx.lineTo(chartX + chartW - 8, threshY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Plot EAR trace
+        const hist = earHistoryRef.current;
+        if (hist.length > 1) {
+          ctx.beginPath();
+          hist.forEach((val, idx) => {
+            const px = chartX + 10 + (idx / 59) * (chartW - 20);
+            const clamped = Math.max(0.05, Math.min(0.4, val));
+            const py = chartY + chartH - ((clamped - 0.05) / 0.35) * chartH;
+            if (idx === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          });
+          ctx.strokeStyle = accent;
+          ctx.lineWidth = 2.5;
+          ctx.stroke();
+        }
+      }
+    }, 100);
+
     return () => clearInterval(interval);
-  }, [isStreaming, alertColor, isMuted, sysConfig, showDangerModal]);
+  }, [isSimulating, simScenario, sysConfig.EAR_THRESHOLD, analyzeFatigue, getActiveHexColor]);
 
+  // Incident Logging Hook
   useEffect(() => {
     if (alertColor === "red" || alertColor === "orange") {
       if (!eventStartTimeRef.current) {
-        eventStartTimeRef.current = Date.now(); 
-        isLoggingRef.current = true;            
-        eventEarRef.current = latestEarRef.current; 
+        eventStartTimeRef.current = Date.now();
+        isLoggingRef.current = true;
+        eventEarRef.current = latestEarRef.current;
       }
-    } 
-    else if (alertColor === "green") {
+    } else if (alertColor === "green") {
       if (isLoggingRef.current && eventStartTimeRef.current) {
-        const endTime = Date.now();
-        const duration = endTime - eventStartTimeRef.current; 
-        
-        const finalType = currentEventCauseRef.current; 
-        
-        saveLog(finalType, duration, eventEarRef.current);
+        const duration = Date.now() - eventStartTimeRef.current;
+        saveLog(currentEventCauseRef.current, duration, eventEarRef.current);
         eventStartTimeRef.current = null;
         isLoggingRef.current = false;
       }
     }
-  }, [alertColor]);
+  }, [alertColor, saveLog]);
+
+  const stopWebcamTracks = () => {
+    if (videoRef.current && videoRef.current.srcObject) {
+      videoRef.current.srcObject.getTracks().forEach((tr) => tr.stop());
+      videoRef.current.srcObject = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      stopWebcamTracks();
+      handleSound("stop");
+    };
+  }, [handleSound]);
 
   const toggleCamera = () => {
+    if (isSimulating) {
+      setIsSimulating(false);
+    }
     if (!isStreaming) {
       resetSystem();
       setIsStreaming(true);
-      navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } })
-        .then(stream => { if(videoRef.current) videoRef.current.srcObject = stream; })
-        .catch(err => {
-            console.error("Camera error:", err);
-            setIsStreaming(false);
-            setStatusText("ไม่สามารถเปิดกล้องได้");
+      navigator.mediaDevices
+        .getUserMedia({ video: { width: 640, height: 480 } })
+        .then((stream) => {
+          if (videoRef.current) videoRef.current.srcObject = stream;
+        })
+        .catch(() => {
+          setIsStreaming(false);
+          setAlertColor("gray");
+          setStatusState({ mode: "camera_error", sec: "0.0" });
         });
     } else {
       setIsStreaming(false);
-      if (videoRef.current && videoRef.current.srcObject) {
-        const tracks = videoRef.current.srcObject.getTracks();
-        tracks.forEach(track => track.stop());
-        videoRef.current.srcObject = null;
-      }
-      setStatusText("รอระบบเริ่มทำงาน...");
+      stopWebcamTracks();
+      setStatusState({ mode: "waiting", sec: "0.0" });
       setAlertColor("gray");
-      setDebugInfo("");
       handleSound("stop");
     }
   };
 
-  // ==========================================
-  // 3. จัดการสไตล์ UI ตามสถานะ 
-  // ==========================================
+  const toggleSimulation = () => {
+    if (isStreaming) {
+      setIsStreaming(false);
+      stopWebcamTracks();
+    }
+    if (!isSimulating) {
+      resetSystem();
+      setIsSimulating(true);
+    } else {
+      setIsSimulating(false);
+      setStatusState({ mode: "waiting", sec: "0.0" });
+      setAlertColor("gray");
+      handleSound("stop");
+    }
+  };
+
+  const renderStatusText = () => {
+    const c = t.cameraPage;
+    switch (statusState.mode) {
+      case "loading_model":
+        return c.loadingModel;
+      case "no_face":
+        return c.noFace;
+      case "camera_error":
+        return c.cameraError;
+      case "safe":
+        return c.safeDriving;
+      case "long_blink":
+        return `${c.drowsyBlink} (${statusState.sec}s)`;
+      case "microsleep":
+        return `${c.microsleepWarn} (${statusState.sec}s)`;
+      case "danger":
+        return c.dangerStop;
+      case "wake_countdown":
+        return c.wakePrompt.replace("{sec}", statusState.sec);
+      case "waiting":
+      default:
+        return c.waiting;
+    }
+  };
+
   const getStatusConfig = () => {
     switch (alertColor) {
       case "red":
@@ -423,12 +730,12 @@ function WebcamCapture({ user }) {
           bg: "bg-rose-50",
           border: "border-rose-500",
           glow: "shadow-[0_0_20px_rgba(225,29,72,0.2)]",
-          animation: "animate-[pulse_0.5s_ease-in-out_infinite]",
+          animation: "animate-[pulse_0.6s_ease-in-out_infinite]",
         };
       case "orange":
       case "yellow":
         return {
-          color: "text-amber-500",
+          color: "text-amber-600",
           bg: "bg-amber-50",
           border: "border-amber-400",
           glow: "shadow-[0_0_20px_rgba(251,191,36,0.2)]",
@@ -436,18 +743,17 @@ function WebcamCapture({ user }) {
         };
       case "green":
         return {
-          color: "text-emerald-500",
+          color: "text-emerald-600",
           bg: "bg-emerald-50",
-          border: "border-emerald-500/50",
-          glow: "shadow-[0_0_15px_rgba(16,185,129,0.1)]",
+          border: "border-emerald-500/60",
+          glow: "shadow-[0_0_15px_rgba(16,185,129,0.12)]",
           animation: "",
         };
-      case "gray":
       default:
         return {
-          color: "text-gray-500",
-          bg: "bg-gray-100",
-          border: "border-gray-200",
+          color: "text-slate-600",
+          bg: "bg-slate-100",
+          border: "border-slate-200",
           glow: "",
           animation: "",
         };
@@ -456,236 +762,233 @@ function WebcamCapture({ user }) {
 
   const statusCfg = getStatusConfig();
 
-  const getParsedStats = () => {
-    const earMatch = debugInfo.match(/EAR:\s*([\d.]+)/);
-    const stareMatch = debugInfo.match(/Stare:\s*([\d.]+s)/);
-    return {
-      ear: earMatch ? earMatch[1] : "0.00",
-      stare: stareMatch ? stareMatch[1] : "0.0s"
-    };
-  };
-  const stats = getParsedStats();
-
   return (
-    <div className="w-full flex justify-center font-sans mt-8 relative">
-      
-      {/* 💡 [UPDATE] ลบปุ่มปิดทิ้ง เปลี่ยนเป็นข้อความให้ลืมตาค้างไว้ */}
+    <div className="w-full flex flex-col items-center font-sans relative">
+      {/* Engine Badge */}
+      <div className="mb-5 inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-blue-50 border border-blue-200 text-blue-700 text-xs font-semibold">
+        <span className="w-2 h-2 rounded-full bg-blue-600 animate-pulse"></span>
+        {engineMode === "edge" ? t.cameraPage.engineEdge : t.cameraPage.engineCloud}
+      </div>
+
+      {/* Hands-Free Critical Modal */}
       <AnimatePresence>
         {showDangerModal && (
-          <motion.div 
-            initial={{ opacity: 0 }} 
-            animate={{ opacity: 1 }} 
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/70 backdrop-blur-sm px-4"
           >
-            <motion.div 
-              initial={{ scale: 0.9, y: 20 }} 
-              animate={{ scale: 1, y: 0 }} 
+            <motion.div
+              initial={{ scale: 0.9, y: 20 }}
+              animate={{ scale: 1, y: 0 }}
               exit={{ scale: 0.9, y: 20 }}
               className="bg-white rounded-3xl p-8 max-w-md w-full shadow-2xl border-4 border-rose-500 flex flex-col items-center text-center"
             >
-              <div className="w-24 h-24 bg-rose-100 text-rose-600 rounded-full flex items-center justify-center mb-6 shadow-inner animate-[pulse_0.5s_ease-in-out_infinite]">
-                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor" className="w-12 h-12">
+              <div className="w-20 h-20 bg-rose-100 text-rose-600 rounded-full flex items-center justify-center mb-5 shadow-inner animate-pulse">
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor" className="w-10 h-10">
                   <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3Z" />
                 </svg>
               </div>
-              <h2 className="text-3xl font-black text-rose-600 mb-2 uppercase tracking-wide">คำเตือนอันตราย!</h2>
-              <p className="text-gray-600 font-medium mb-6 text-[15px] leading-relaxed">
-                ระบบตรวจพบอาการ <strong className="text-gray-900">เริ่มวูบสะสมถึง {sysConfig.THRESH_FREQ_COUNT} ครั้ง</strong><br/>
-                มีความเสี่ยงสูงมากที่จะหลับใน<br/>
-                <strong className="text-rose-600">กรุณาจอดพักรถทันที</strong>
+              <h2 className="text-2xl font-black text-rose-600 mb-2 uppercase tracking-wide">
+                {t.cameraPage.modalTitle}
+              </h2>
+              <p className="text-slate-600 font-medium mb-6 text-sm leading-relaxed">
+                {t.cameraPage.modalDesc1}{" "}
+                <strong className="text-slate-900">
+                  {t.cameraPage.modalDescStrong.replace("{count}", sysConfig.THRESH_FREQ_COUNT)}
+                </strong>
+                <br />
+                {t.cameraPage.modalDesc2}
+                <br />
+                <strong className="text-rose-600">{t.cameraPage.modalAction}</strong>
               </p>
-              
-              <div className="w-full bg-rose-50 border border-rose-200 rounded-xl py-4 flex flex-col items-center justify-center">
-                 <p className="text-rose-700 font-bold flex items-center gap-2">
-                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-6 h-6 animate-bounce">
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M2.036 12.322a1.012 1.012 0 0 1 0-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.178Z" />
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z" />
-                    </svg>
-                    กรุณาลืมตาค้างไว้ 3 วินาที
-                 </p>
-                 <span className="text-sm text-rose-500 font-medium mt-1">เพื่อยกเลิกการแจ้งเตือนแบบ Hands-free</span>
+
+              <div className="w-full bg-rose-50 border border-rose-200 rounded-xl py-4 px-3 flex flex-col items-center justify-center">
+                <p className="text-rose-700 font-bold text-sm flex items-center gap-2">
+                  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-5 h-5 animate-bounce">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M2.036 12.322a1.012 1.012 0 0 1 0-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.178Z" />
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z" />
+                  </svg>
+                  {t.cameraPage.handsFreeTitle}
+                </p>
+                <span className="text-xs text-rose-500 font-medium mt-1">
+                  {t.cameraPage.handsFreeSub}
+                </span>
               </div>
             </motion.div>
           </motion.div>
         )}
       </AnimatePresence>
 
-      {/* Container หลัก */}
-      <div className="w-full max-w-6xl flex flex-col lg:flex-row gap-8 px-4">
-        
-        {/* Audio Sources */}
+      <div className="w-full max-w-6xl flex flex-col lg:flex-row gap-8">
         <audio ref={warningAudioRef} src={sysConfig.PATH_WARNING_SOUND} preload="auto" />
         <audio ref={dangerAudioRef} src={sysConfig.PATH_DANGER_SOUND} preload="auto" loop />
 
-        {/* ฝั่งซ้าย: กล้อง AI */}
+        {/* Left: Video / Biometric Canvas */}
         <div className="flex-1 flex flex-col gap-4">
-          
-          <AnimatePresence mode="wait">
-            <motion.div 
-              key={alertColor}
-              initial={{ opacity: 0, y: -5 }}
-              animate={{ opacity: 1, y: 0 }}
-              className={`py-4 px-6 rounded-2xl border ${statusCfg.bg} ${statusCfg.border} ${statusCfg.glow} ${statusCfg.animation} flex items-center justify-center transition-colors duration-300 shadow-sm`}
-            >
-              <h2 className={`text-2xl font-bold tracking-wide ${statusCfg.color}`}>
-                {statusText}
-              </h2>
-            </motion.div>
-          </AnimatePresence>
+          <div
+            className={`py-3.5 px-6 rounded-2xl border ${statusCfg.bg} ${statusCfg.border} ${statusCfg.glow} ${statusCfg.animation} flex items-center justify-center transition-colors duration-200 shadow-sm`}
+          >
+            <h2 className={`text-xl md:text-2xl font-bold tracking-wide ${statusCfg.color}`}>
+              {renderStatusText()}
+            </h2>
+          </div>
 
-          <div className={`relative w-full aspect-[4/3] rounded-3xl bg-gray-50 border-2 overflow-hidden transition-all duration-300 shadow-sm flex items-center justify-center ${isStreaming ? statusCfg.border : 'border-gray-200'}`}>
-            
-            {isStreaming && (
-              <div className="absolute bottom-4 left-4 font-mono text-xs text-gray-500 bg-white/90 px-3 py-1.5 rounded-md backdrop-blur-sm z-10 uppercase border border-gray-200 shadow-sm">
-                SYS.ON // FPS: OPTIMAL // LIVE
+          <div
+            className={`relative w-full aspect-[4/3] rounded-3xl bg-slate-900/5 border-2 overflow-hidden transition-all duration-300 shadow-sm flex items-center justify-center ${
+              activeRunning ? statusCfg.border : "border-slate-200"
+            }`}
+          >
+            {activeRunning && (
+              <div className="absolute top-4 left-4 font-mono text-[11px] font-semibold text-slate-700 bg-white/95 px-3 py-1.5 rounded-lg backdrop-blur-sm z-10 uppercase border border-slate-200 shadow-sm">
+                {isSimulating ? t.cameraPage.hudSim : t.cameraPage.hudLive}
               </div>
             )}
 
-            <video 
-              ref={videoRef} 
-              autoPlay 
-              playsInline 
-              muted 
-              className={`absolute inset-0 w-full h-full object-cover -scale-x-100 ${!isStreaming ? 'hidden' : ''}`}
+            <video
+              ref={videoRef}
+              autoPlay
+              playsInline
+              muted
+              className={`absolute inset-0 w-full h-full object-cover -scale-x-100 ${
+                !isStreaming ? "hidden" : ""
+              }`}
             />
-            <canvas 
-              ref={canvasRef} 
-              className={`absolute inset-0 w-full h-full object-cover pointer-events-none z-0 ${!isStreaming ? 'hidden' : ''}`}
+            <canvas
+              ref={canvasRef}
+              className={`absolute inset-0 w-full h-full object-cover pointer-events-none z-0 ${
+                !activeRunning ? "hidden" : ""
+              }`}
             />
 
-            {!isStreaming && (
-              <div className="flex flex-col items-center justify-center">
-                <div className="w-20 h-20 rounded-full bg-white border border-gray-200 flex items-center justify-center shadow-sm">
-                  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-8 h-8 text-gray-400">
+            {!activeRunning && (
+              <div className="flex flex-col items-center justify-center p-6 text-center">
+                <div className="w-20 h-20 rounded-full bg-white border border-slate-200 flex items-center justify-center shadow-sm mb-3">
+                  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-8 h-8 text-blue-600">
                     <path strokeLinecap="round" strokeLinejoin="round" d="M6.827 6.175A2.31 2.31 0 0 1 5.186 7.23c-.38.054-.757.112-1.134.175C2.999 7.58 2.25 8.507 2.25 9.574V18a2.25 2.25 0 0 0 2.25 2.25h15A2.25 2.25 0 0 0 21.75 18V9.574c0-1.067-.75-1.994-1.802-2.169a47.865 47.865 0 0 0-1.134-.175 2.31 2.31 0 0 1-1.64-1.055l-.822-1.316a2.192 2.192 0 0 0-1.736-1.039 48.774 48.774 0 0 0-5.232 0 2.192 2.192 0 0 0-1.736 1.039l-.821 1.316Z" />
                     <path strokeLinecap="round" strokeLinejoin="round" d="M16.5 12.75a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0ZM18.75 10.5h.008v.008h-.008V10.5Z" />
                   </svg>
                 </div>
+                <p className="text-sm font-medium text-slate-500 max-w-sm">
+                  {t.cameraPage.hint}
+                </p>
               </div>
             )}
           </div>
         </div>
 
-        {/* ฝั่งขวา: Controls & Data */}
-        <div className="w-full lg:w-[360px] flex flex-col gap-6">
-          
-          <div className="bg-white rounded-3xl p-6 border border-gray-100 shadow-[0_4px_20px_-4px_rgba(0,0,0,0.05)]">
-            <h3 className="text-xs font-bold text-gray-400 uppercase tracking-widest text-center mb-6">System Controls</h3>
-            
+        {/* Right: Controls & Live Session Telemetry */}
+        <div className="w-full lg:w-[370px] flex flex-col gap-5 text-left">
+          <div className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-sm">
+            <h3 className="text-xs font-bold text-slate-400 uppercase tracking-widest text-center mb-5">
+              {t.cameraPage.controlsTitle}
+            </h3>
+
             <div className="space-y-3">
-              <button 
+              {/* Live Webcam Button */}
+              <button
                 onClick={toggleCamera}
-                className={`w-full py-3.5 rounded-xl font-bold text-[15px] flex items-center justify-center gap-2 transition-all duration-300 ${
-                  isStreaming 
-                    ? "bg-rose-50 text-rose-600 hover:bg-rose-100 border border-rose-200" 
+                className={`w-full py-3.5 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-all duration-200 cursor-pointer ${
+                  isStreaming
+                    ? "bg-rose-50 text-rose-600 hover:bg-rose-100 border border-rose-200"
                     : "bg-blue-600 text-white hover:bg-blue-700 shadow-md shadow-blue-600/20"
                 }`}
               >
-                {isStreaming ? (
-                  <>
-                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" className="w-5 h-5">
-                      <path fillRule="evenodd" d="M4.5 7.5a3 3 0 0 1 3-3h9a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3h-9a3 3 0 0 1-3-3v-9Z" clipRule="evenodd" />
-                    </svg>
-                    หยุดการตรวจจับ
-                  </>
-                ) : (
-                  <>
-                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" className="w-5 h-5">
-                      <path fillRule="evenodd" d="M4.5 5.653c0-1.427 1.529-2.33 2.779-1.643l11.54 6.347c1.295.712 1.295 2.573 0 3.286L7.28 19.99c-1.25.687-2.779-.217-2.779-1.643V5.653Z" clipRule="evenodd" />
-                    </svg>
-                    เริ่มทำงานใหม่
-                  </>
-                )}
+                {isStreaming ? t.cameraPage.stopDetection : t.cameraPage.startWebcam}
               </button>
 
-              <button 
-                onClick={() => setIsMuted(!isMuted)}
-                className={`w-full py-3.5 rounded-xl font-medium text-[15px] flex items-center justify-center gap-2 transition-all duration-300 border ${
-                  isMuted 
-                    ? "bg-gray-50 text-gray-500 border-gray-200" 
-                    : "bg-white text-gray-700 border-gray-200 hover:bg-gray-50"
+              {/* Simulated Biometric Feed Button */}
+              <button
+                onClick={toggleSimulation}
+                className={`w-full py-3 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-all duration-200 border cursor-pointer ${
+                  isSimulating
+                    ? "bg-amber-50 text-amber-700 border-amber-300 hover:bg-amber-100"
+                    : "bg-slate-900 text-white border-slate-900 hover:bg-slate-800"
                 }`}
               >
-                {isMuted ? (
-                  <>
-                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-5 h-5">
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M17.25 9.75 19.5 12m0 0 2.25 2.25M19.5 12l2.25-2.25M19.5 12l-2.25 2.25m-10.5-6 4.72-4.72a.75.75 0 0 1 1.28.53v15.88a.75.75 0 0 1-1.28.53l-4.72-4.72H4.51c-.88 0-1.704-.507-1.938-1.354A9.009 9.009 0 0 1 2.25 12c0-.83.112-1.633.322-2.396C2.806 8.756 3.63 8.25 4.51 8.25H6.75Z" />
-                    </svg>
-                    ปิดเสียงเตือน
-                  </>
-                ) : (
-                  <>
-                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-5 h-5">
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M19.114 5.636a9 9 0 0 1 0 12.728M16.463 8.288a5.25 5.25 0 0 1 0 7.424M6.75 8.25l4.72-4.72a.75.75 0 0 1 1.28.53v15.88a.75.75 0 0 1-1.28.53l-4.72-4.72H4.51c-.88 0-1.704-.507-1.938-1.354A9.009 9.009 0 0 1 2.25 12c0-.83.112-1.633.322-2.396C2.806 8.756 3.63 8.25 4.51 8.25H6.75Z" />
-                    </svg>
-                    เปิดเสียงเตือนปกติ
-                  </>
-                )}
+                {isSimulating ? t.cameraPage.stopSim : t.cameraPage.startSim}
+              </button>
+
+              {isSimulating && (
+                <div className="pt-2">
+                  <label className="block text-xs font-bold text-slate-500 mb-1.5">
+                    {t.cameraPage.simScenarioLabel}
+                  </label>
+                  <select
+                    value={simScenario}
+                    onChange={(e) => setSimScenario(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2.5 text-xs font-semibold text-slate-800 focus:border-blue-500 outline-none"
+                  >
+                    <option value="normal">{t.cameraPage.simNormal}</option>
+                    <option value="microsleep">{t.cameraPage.simMicrosleep}</option>
+                    <option value="deep_sleep">{t.cameraPage.simDeepSleep}</option>
+                    <option value="staring">{t.cameraPage.simStaring}</option>
+                  </select>
+                </div>
+              )}
+
+              {/* Audio Mute Toggle */}
+              <button
+                onClick={() => setIsMuted(!isMuted)}
+                className={`w-full py-3 rounded-xl font-semibold text-sm flex items-center justify-center gap-2 transition-all duration-200 border cursor-pointer ${
+                  isMuted
+                    ? "bg-slate-100 text-slate-500 border-slate-200"
+                    : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
+                }`}
+              >
+                {isMuted ? t.cameraPage.muteBtn : t.cameraPage.unmuteBtn}
               </button>
             </div>
           </div>
 
-          {/* Session Data Panel */}
-          <div className="bg-white rounded-3xl p-6 border border-gray-100 flex-1 shadow-[0_4px_20px_-4px_rgba(0,0,0,0.05)]">
-             <h3 className="text-xs font-bold text-gray-400 uppercase tracking-widest flex items-center gap-2 mb-6">
-               <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-4 h-4 text-blue-500">
-                 <path strokeLinecap="round" strokeLinejoin="round" d="M3.75 6A2.25 2.25 0 0 1 6 3.75h2.25A2.25 2.25 0 0 1 10.5 6v2.25a2.25 2.25 0 0 1-2.25 2.25H6a2.25 2.25 0 0 1-2.25-2.25V6ZM3.75 15.75A2.25 2.25 0 0 1 6 13.5h2.25a2.25 2.25 0 0 1 2.25 2.25V18a2.25 2.25 0 0 1-2.25 2.25H6A2.25 2.25 0 0 1 3.75 18v-2.25ZM13.5 6a2.25 2.25 0 0 1 2.25-2.25H18A2.25 2.25 0 0 1 20.25 6v2.25A2.25 2.25 0 0 1 18 10.5h-2.25a2.25 2.25 0 0 1-2.25-2.25V6ZM13.5 15.75a2.25 2.25 0 0 1 2.25-2.25H18a2.25 2.25 0 0 1 2.25 2.25V18A2.25 2.25 0 0 1 18 20.25h-2.25A2.25 2.25 0 0 1 13.5 18v-2.25Z" />
-               </svg>
-               Session Data
-             </h3>
-             <div className="space-y-3">
-                
-                {/* 1. ระยะเวลาขับขี่ */}
-                <div className="bg-gray-50/50 p-4 rounded-2xl border border-gray-100">
-                  <div className="flex justify-between items-center text-sm mb-3">
-                    <span className="text-gray-500 font-medium">ระยะเวลาขับขี่</span>
-                    <span className="text-gray-900 font-mono font-bold tracking-wide">
-                      {isStreaming ? formatTime(elapsedSeconds) : "00:00:00"}
-                    </span>
-                  </div>
-                  <div className="w-full bg-gray-200 rounded-full h-1 overflow-hidden">
-                    <motion.div 
-                      className="bg-blue-500 h-1 rounded-full" 
-                      initial={{ width: "0%" }}
-                      animate={{ width: isStreaming ? "100%" : "0%" }}
-                      transition={{ duration: elapsedSeconds > 0 ? elapsedSeconds : 1, ease: "linear" }}
-                    />
-                  </div>
-                </div>
+          {/* Session Telemetry Panel */}
+          <div className="bg-white rounded-3xl p-6 border border-slate-200/80 flex-1 shadow-sm">
+            <h3 className="text-xs font-bold text-slate-400 uppercase tracking-widest mb-5">
+              {t.cameraPage.sessionData}
+            </h3>
+            <div className="space-y-3">
+              <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100 flex justify-between items-center text-sm">
+                <span className="text-slate-600 font-medium">{t.cameraPage.driveDuration}</span>
+                <span className="text-slate-900 font-mono font-bold">
+                  {activeRunning ? formatTime(elapsedSeconds) : "00:00:00"}
+                </span>
+              </div>
 
-                {/* 2. จำนวนเริ่มวูบสะสม */}
-                <div className="bg-amber-50/30 p-4 rounded-2xl border border-amber-100 flex justify-between items-center text-sm">
-                    <span className="text-amber-600 font-bold flex items-center gap-1.5">
-                      <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-5 h-5 text-amber-500">
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3Z" />
-                      </svg>
-                      เริ่มวูบสะสม
-                    </span>
-                    <span className="text-amber-800 font-mono font-black bg-white px-2 py-1 rounded-lg border border-amber-200 shadow-sm">
-                      {isStreaming ? sessionDrowsyCount : "-"} / {sysConfig.THRESH_FREQ_COUNT}
-                    </span>
-                </div>
+              <div className="bg-amber-50/60 p-4 rounded-2xl border border-amber-200/70 flex justify-between items-center text-sm">
+                <span className="text-amber-800 font-bold">{t.cameraPage.cumDrowsy}</span>
+                <span className="text-amber-900 font-mono font-black bg-white px-2.5 py-1 rounded-lg border border-amber-200">
+                  {activeRunning ? sessionDrowsyCount : "0"} / {sysConfig.THRESH_FREQ_COUNT}
+                </span>
+              </div>
 
-                {/* 3. ค่า EAR ปัจจุบัน */}
-                <div className="bg-gray-50/50 p-4 rounded-2xl border border-gray-100 flex justify-between items-center text-sm">
-                    <span className="text-gray-500 font-medium">ค่า EAR ปัจจุบัน</span>
-                    <span className={`font-mono font-bold ${parseFloat(stats.ear) < 0.2 ? 'text-amber-500' : 'text-emerald-500'}`}>
-                      {isStreaming ? stats.ear : "-.--"}
-                    </span>
-                </div>
+              <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100 flex justify-between items-center text-sm">
+                <span className="text-slate-600 font-medium">{t.cameraPage.currentEar}</span>
+                <span
+                  className={`font-mono font-bold ${
+                    parseFloat(liveEar) < sysConfig.EAR_THRESHOLD
+                      ? "text-rose-600"
+                      : "text-emerald-600"
+                  }`}
+                >
+                  {activeRunning ? liveEar : "-.--"}
+                </span>
+              </div>
 
-                {/* 4. ระยะเวลาจ้องมอง */}
-                <div className="bg-gray-50/50 p-4 rounded-2xl border border-gray-100 flex justify-between items-center text-sm">
-                    <span className="text-gray-500 font-medium">ระยะเวลาจ้องมอง</span>
-                    <span className={`font-mono font-bold ${parseFloat(stats.stare) > sysConfig.THRESH_STARING ? 'text-rose-500' : 'text-emerald-500'}`}>
-                      {isStreaming ? stats.stare : "-.-s"}
-                    </span>
-                </div>
-
-             </div>
+              <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100 flex justify-between items-center text-sm">
+                <span className="text-slate-600 font-medium">{t.cameraPage.stareTime}</span>
+                <span
+                  className={`font-mono font-bold ${
+                    parseFloat(liveStare) >= sysConfig.THRESH_STARING
+                      ? "text-purple-600"
+                      : "text-emerald-600"
+                  }`}
+                >
+                  {activeRunning ? liveStare : "0.0s"}
+                </span>
+              </div>
+            </div>
           </div>
-
         </div>
       </div>
     </div>
