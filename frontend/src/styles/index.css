@@ -1,7 +1,5 @@
-/* --- frontend/src/styles/index.css --- */
-@import "tailwindcss"; /* 👈 ใช้คำสั่งนี้คำสั่งเดียวจบเลยสำหรับ v4 */
+@import "tailwindcss";
 
-/* ตั้งค่าพื้นฐานให้เว็บของเรา */
 body {
   @apply bg-slate-50 text-slate-900 font-sans antialiased;
   min-height: 100vh;

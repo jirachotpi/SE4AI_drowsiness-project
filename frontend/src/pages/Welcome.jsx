@@ -64,15 +64,15 @@ function Welcome({ user, onStartDemo }) {
         <div className="flex flex-wrap items-center justify-center gap-3 text-xs sm:text-sm text-slate-300 mb-14">
           <button
             onClick={() => handleLaunchDemo("user")}
-            className="px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/20 text-blue-200 font-semibold transition-colors cursor-pointer"
+            className="px-4 py-1.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/20 text-blue-200 font-semibold transition-colors cursor-pointer"
           >
-            ▶ {t.welcome.tryDriverDemo}
+            {t.welcome.tryDriverDemo}
           </button>
           <button
             onClick={() => handleLaunchDemo("admin")}
-            className="px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/20 text-slate-200 font-semibold transition-colors cursor-pointer"
+            className="px-4 py-1.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/20 text-slate-200 font-semibold transition-colors cursor-pointer"
           >
-            ⚡ {t.welcome.tryAdminDemo}
+            {t.welcome.tryAdminDemo}
           </button>
         </div>
 

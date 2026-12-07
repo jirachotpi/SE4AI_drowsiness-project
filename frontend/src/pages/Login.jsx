@@ -151,14 +151,14 @@ function Login({ onLoginSuccess, onStartDemo }) {
                 onClick={() => handleDemoClick("user")}
                 className="py-2 px-3 rounded-xl bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 text-xs font-bold transition-colors cursor-pointer"
               >
-                ▶ {t.login.demoDriverBtn}
+                {t.login.demoDriverBtn}
               </button>
               <button
                 type="button"
                 onClick={() => handleDemoClick("admin")}
                 className="py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-xs font-bold transition-colors cursor-pointer"
               >
-                ⚡ {t.login.demoAdminBtn}
+                {t.login.demoAdminBtn}
               </button>
             </div>
           </div>
