@@ -49,7 +49,7 @@ function Login({ onLoginSuccess, onStartDemo }) {
     <div
       className="relative flex items-center justify-center px-4 sm:px-6 lg:px-8 py-14 bg-cover bg-center bg-no-repeat overflow-hidden"
       style={{
-        backgroundImage: "url('/os-x-mountain-lion-3840x2160-24076.jpg')",
+        backgroundImage: "url('/bg-auth.webp')",
         width: "100vw",
         minHeight: "calc(100vh - 64px)",
         marginLeft: "calc(-50vw + 50%)",
@@ -63,7 +63,7 @@ function Login({ onLoginSuccess, onStartDemo }) {
         {/* Left Visual */}
         <div className="hidden md:block relative">
           <img
-            src="/Facial-recognition-technology1-2-1.jpg"
+            src="/login-driver.webp"
             alt="FaceMesh AI"
             className="w-full h-full object-cover opacity-90"
           />

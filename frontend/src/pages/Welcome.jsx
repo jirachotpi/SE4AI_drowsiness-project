@@ -15,7 +15,7 @@ function Welcome({ user, onStartDemo }) {
     <div
       className="relative flex flex-col items-center justify-center px-4 sm:px-6 lg:px-8 py-16 md:py-20 bg-cover bg-center bg-no-repeat overflow-hidden"
       style={{
-        backgroundImage: "url('/windows-11-stock-official-light-3840x2160-5664.jpg')",
+        backgroundImage: "url('/bg-welcome.webp')",
         width: "100vw",
         minHeight: "calc(100vh - 64px)",
         marginLeft: "calc(-50vw + 50%)",

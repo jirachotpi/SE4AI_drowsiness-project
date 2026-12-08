@@ -49,7 +49,7 @@ function Register() {
     <div
       className="relative flex items-center justify-center px-4 sm:px-6 lg:px-8 py-10 bg-cover bg-center bg-no-repeat overflow-hidden"
       style={{
-        backgroundImage: "url('/os-x-mountain-lion-3840x2160-24076.jpg')",
+        backgroundImage: "url('/bg-auth.webp')",
         width: "100vw",
         minHeight: "calc(100vh - 64px)",
         marginLeft: "calc(-50vw + 50%)",
@@ -63,7 +63,7 @@ function Register() {
         {/* Left Visual */}
         <div className="hidden md:block relative">
           <img
-            src="/Gemini_Generated_Image_.png"
+            src="/register-driver.webp"
             alt="Driver Monitoring"
             className="w-full h-full object-cover opacity-90"
           />
