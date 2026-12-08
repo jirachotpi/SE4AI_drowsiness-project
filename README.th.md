@@ -178,5 +178,6 @@ npm run dev
 
 ---
 
-**Copyright © 2026 Jirachot Pimpalia. All rights reserved.**  
-Shared publicly strictly for portfolio showcase, technical evaluation, and academic review purposes.
+**Copyright © 2026 Jirachot Pimpalia และผู้ร่วมพัฒนาโปรเจกต์ SE4AI** ซอร์สโค้ดเผยแพร่ภายใต้ [MIT License](LICENSE)
+
+การตรวจจับจุดบนใบหน้าใช้ [MediaPipe](https://github.com/google-ai-edge/mediapipe) ของ Google ซึ่งใช้ license Apache-2.0 ของตัวเอง
