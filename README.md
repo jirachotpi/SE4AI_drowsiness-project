@@ -178,5 +178,6 @@ Developed as a full-stack AI engineering project for **Software Engineering for 
 
 ---
 
-**Copyright © 2026 Jirachot Pimpalia. All rights reserved.**  
-Shared publicly strictly for portfolio showcase, technical evaluation, and academic review purposes.
+**Copyright © 2026 Jirachot Pimpalia and the SE4AI project contributors.** The source code is released under the [MIT License](LICENSE).
+
+Face landmark detection uses Google [MediaPipe](https://github.com/google-ai-edge/mediapipe) (Apache-2.0), which keeps its own license.
